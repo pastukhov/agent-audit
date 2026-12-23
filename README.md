@@ -2,12 +2,12 @@
 
 Две команды для Linux с /usr/bin/python3 версии 3.8 или новее. Для установки нужны Git, Bash и GNU coreutils. Внешних Python-зависимостей нет.
 
-## Установка по SSH
+## Установка по HTTPS
 
-Нужны доступ к приватному репозиторию и настроенный SSH для GitHub.
+Для установки и обновления используется HTTPS.
 
 ```bash
-git clone git@github.com:pastukhov/agent-audit.git ~/.local/share/agent-audit &&
+git clone https://github.com/pastukhov/agent-audit.git ~/.local/share/agent-audit &&
   ~/.local/share/agent-audit/install.sh
 ```
 
