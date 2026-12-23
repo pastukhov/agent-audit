@@ -29,12 +29,12 @@ if report.get('status') != status:
 counts = collections.Counter()
 for row in report['findings']:
     if row['level'] != 'INFO':
-        counts[row['level'], row['reason']] += 1
+        counts[row['level'], row['reason']] += row.get('count',1) if row['level']=='ERROR' else 1
 if '--json' in args:
     print(json.dumps(report), flush=True)
 else:
     for row in report['findings']:
-        print(row['level'], ascii(row['path']), row['reason'])
+        print(row['level'], ascii(row['path']), row['reason'],row.get('evidence',''), 'x%d'%row.get('count',1))
     print(' '.join('%s=%s' % (k,v) for k,v in report.items()
                    if k not in ('findings','roots')), flush=True)
     print('1 REVIEW | 2 HIGH | 4 неполная проверка. Ноль не исключает компрометацию.', flush=True)
@@ -56,8 +56,7 @@ try:
     result = subprocess.run([str(root/'codex-clean'), '-'], input=prompt.encode(),
                             stdout=sys.stderr if '--json' in args else sys.stdout)
     if result.returncode:
-        print('Анализ не завершён. Проверьте codex-clean --check и файл авторизации Codex. При его отсутствии используйте codex-clean --login '
-              '(для SSH добавьте --device-auth).', file=sys.stderr)
+        print(f'Анализ не завершён (codex-clean rc={result.returncode}). См. диагностику выше.', file=sys.stderr)
 except OSError as exc:
     print('Codex недоступен:', exc, file=sys.stderr)
 sys.exit(status)

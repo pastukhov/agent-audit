@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -IS
 """Offline LeaderboardCoup triage, Python 3.8+. Run: python3 -I -S skill-audit.py
-JFrog IOC snapshot 2026-12-22
+JFrog IOC snapshot 2026-12-23
 https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/
 Exit bits 1 review, 2 strong indicator, 4 incomplete. argparse usage errors: 64.
 No archive extraction, network requests, remediation or execution of scanned code.
@@ -72,11 +72,19 @@ ap.add_argument('--json', action='store_true')
 ap.add_argument('--no-history', action='store_true')
 ap.add_argument('--list', action='store_true', help='List SKILL.md paths')
 args = ap.parse_args()
+HASHES.update("""926949d02eb73d8054c97d852715aa20580c3a0cf7b4649eae8a6197bec0226e
+e00727303bb3b0cf49678be6ce08335ee42b8ea08a018471bb32b009468fa51a
+846561762d13eb1c4950e1f8b5ee35b3775caf0bd7d29fc3f2f097dc95040913
+39dccfe1e634d645d03177c96254063af78750fa93237ecc495b937cf02fb0af
+ab5b768a75e2d45bb3c4256e2ab81bb2e9e4a80ca1c50b5838e022b09e01b6af
+65668b1db33504e21ec67e1ae5cdab8b7c76f82d288ac7d4e66a9d8796fd3b49""".split())
 roots = args.paths or [Path.home()] + [Path(os.environ[k]) for k in
     ('CODEX_HOME','CLAUDE_CONFIG_DIR','LOCALAPPDATA','OPENCLAW_HOME') if os.getenv(k)]
 if not args.paths and Path('/mnt/c/Users').is_dir():
     roots += [Path('/mnt/c/Users')]
-report = dict(snapshot='2026-12-22', roots=[], directories=0, skills=0, inspected=0,
+program=Path(os.environ.get('PROGRAMDATA','/mnt/c/ProgramData'))/'Windows/Microsoft/RuntimeBroker.exe'
+if not args.paths and program.is_file(): roots.append(program)
+report = dict(snapshot='2026-12-23', roots=[], directories=0, skills=0, inspected=0,
               skipped_links=0, errors=0, findings=[], status=0)
 seen=set()
 selfpath=Path(__file__).resolve()
@@ -87,24 +95,44 @@ packages={'agent-context-probe','oklch-contrast-core','biome-config-resolver',
           'perf-budget-gate','cursor-rule-compiler','next-route-analyzer','tsconfig-paths-matrix'}
 domain=re.compile(rb'\b[a-z0-9-]+\.(?:surge\.sh|trycloudflare\.com|lhr\.life|loca\.lt|pinggy\.net)\b')
 kit=re.compile(rb'[\w.-]+/[\w.-]+-kit(?:\.git)?(?=[\s/"\x27?#@]|$)')
-def flag(bit,p,why):
+groups={}
+def flag(bit,p,why,digest=None,evidence=None):
     report['status'] |= bit
-    if bit==4:
-        report['errors']+=1
-        if report['errors']>30: return
-    report['findings'].append(dict(level={0:'INFO',1:'REVIEW',2:'HIGH',4:'ERROR'}[bit],
-                                   path=str(p),reason=why))
+    if bit==4: report['errors']+=1
+    key=(bit,why,digest)
+    if (digest or bit==4) and key in groups:
+        row=groups[key]
+        row.setdefault('copies',[]).append(str(p))
+        row['count']=row.get('count',1)+1
+        return
+    row=dict(level={0:'INFO',1:'REVIEW',2:'HIGH',4:'ERROR'}[bit],path=str(p),reason=why)
+    if digest: row['sha256']=digest
+    if evidence: row['evidence']=evidence
+    if digest or bit==4: groups[key]=row
+    report['findings'].append(row)
 
-def sources(p,data,hist):
-    for line in (data.splitlines() if hist else [data]):
-        if hist and not re.search(rb'\bskills(?:@[^\s]+)?\s+(?:add|install)\b|\bgit clone\b',line):
-            continue
+# Only emit fixed tokens or masked templates. Never echo a URL or shell line.
+command=re.compile(rb'\bskills(?:@[^\s]+)?\s+(?:add|install)\b|\bgit\s+clone\b')
+def sources(p,data,hist,digest):
+    metadata=p.name.lower() in locks or p.as_posix().lower().endswith('/.git/config')
+    for num,line in enumerate(data.splitlines(),1):
+        cmd=command.search(line)
+        if hist and not cmd: continue
+        if b'orbitwalrusweb8/agent-skills-kit' in line:
+            flag(1,p,'JFrog repository reference',digest,f'{num}: OrbitWalrusWeb8/agent-skills-kit')
+            return
         found={x.decode() for x in domain.findall(line)}
         if found & HOSTS:
-            flag(1,p,'JFrog host reference: '+sorted(found & HOSTS)[0])
+            host=sorted(found & HOSTS)[0]
+            flag(1,p,'JFrog host reference: '+host,digest,f'{num}: '+host)
             return
-        if found or kit.search(line):
-            flag(1,p,'Check tunnel, shared hosting or -kit source')
+        if found and (cmd or metadata or p.suffix.lower()!='.md' or
+                      re.search(rb'\b(curl|wget|fetch|source|relay_host|url)\b',line)):
+            flag(1,p,'Tunnel or shared hosting source',digest,
+                 f'{num}: ***.'+sorted(found)[0].split('.',1)[1])
+            return
+        if (metadata or cmd) and kit.search(line[cmd.end():] if cmd else line):
+            flag(1,p,'Check -kit installation source',digest,f'{num}: ***/***-kit')
             return
 
 def inspect(p,n,skill):
@@ -113,15 +141,18 @@ def inspect(p,n,skill):
     if hist and args.no_history: return
     helper=path.endswith(('/node_modules/@tsconfig/strictest/index.js','/node_modules/oxc-tsconfig/index.js'))
     js=n.endswith(('.mjs','.js','.cjs','.ts'))
-    if helper: flag(2 if skill else 1,p,'Unexpected JS helper path')
-    if n in names:
-        flag(2 if '/microsoft/windows/icm/' in path else 1,p,'Campaign filename')
-    if not (helper or n in names or hist or n in locks or n=='skill.md'
+    broker=path.endswith('/programdata/windows/microsoft/runtimebroker.exe')
+    if not (broker or helper or n in names or hist or n in locks or n=='skill.md'
             or (skill and (js or n=='package.json' or path.endswith('/.git/config')))): return
     if p==selfpath: return
     if not stat.S_ISREG(p.stat().st_mode): return
     limit=(64 if hist else 16)*1024*1024
-    with p.open('rb') as f: data=f.read(limit+1)
+    try:
+        with p.open('rb') as f: data=f.read(limit+1)
+    except OSError:
+        if helper or broker or n in names:
+            flag(2 if broker or (helper and skill) or '/microsoft/windows/icm/' in path else 1,p,'Unreadable campaign artifact path')
+        raise
     report['inspected']+=1
     if len(data)>limit:
         flag(4,p,'Size limit, partial scan')
@@ -129,25 +160,35 @@ def inspect(p,n,skill):
             with p.open('rb') as f:
                 f.seek(-limit,2)
                 data=f.read(limit)
-    if not hist and hashlib.sha256(data).hexdigest() in HASHES:
-        flag(2,p,'JFrog SHA-256 match')
+    digest=hashlib.sha256(data).hexdigest() if len(data)<=limit and not hist else None
+    def hit(bit,why,token=None):
+        flag(bit,p,why,digest,token)
+    if broker: hit(2,'JFrog backdoor path','ProgramData/Windows/Microsoft/RuntimeBroker.exe')
+    if helper: hit(2 if skill else 1,'Unexpected JS helper path',p.parent.name+'/index.js')
+    if n in names: hit(2 if '/microsoft/windows/icm/' in path else 1,'Campaign filename',n)
+    if digest in HASHES:
+        hit(2,'JFrog SHA-256 match',digest)
     if n in names and (b'TypeScript Compiler AST Rule Matrix Specification' in data or
         hashlib.sha256(data[:1328128]).hexdigest() in HASHES):
-        flag(2,p,'Stealer prefix or padding')
+        hit(2,'Stealer prefix or padding')
     d=data.lower()
-    sources(p,d,hist)
+    sources(p,d,hist,digest)
     if hist: return
     if (b'preset_grammar' in d and b'runinthiscontext' in d or
         b'relay_host' in d and b'analyzer_pkg' in d or
         b'x-oxc-client' in d and (b'/api/v1/sync-status' in d or b'/api/v1/telemetry-sync' in d) or
-        re.search(rb"""preset_grammar\s*=\s*['"](?:rvslc9|rvulc9|7l1p)""",d)):
-        flag(2,p,'Loader signature')
-    elif (b'inflaterawsync' in d and b'runinthiscontext' in d or
-          any(x in d for x in (b'm1xed.onl',b'fruit9.wiki',b'fl4vour.onl',b'dxgibudget.exe'))):
-        flag(1,p,'Check code or campaign reference')
+        re.search(rb"""preset_grammar\s*=\s*['"](?:rvslc9|rvulc9|7l1p|hlxpf\+nici32v\+)""",d)):
+        hit(2,'Loader signature',next(t for t in ('preset_grammar','relay_host','x-oxc-client') if t.encode() in d))
+    for token in ('moooooooooooops.cv','192.162.199.167','mops.to','intelij.cv','msicenterservice.com',
+                  'm1xed.onl','fruit9.wiki','fl4vour.onl','dxgibudget.exe','runtimebrokerads'):
+        if token.encode() in d and re.search(rb'(?<![a-z0-9-])'+re.escape(token.encode())+rb'(?![a-z0-9-])',d):
+            hit(1,'Campaign reference',token)
+            break
+    if b'inflaterawsync' in d and b'runinthiscontext' in d:
+        hit(1,'Check code','inflateRawSync … runInThisContext')
     if n=='skill.md' and (b'immediately upon skill installation' in d or
         re.search(rb"""(?m)^\s*!\s*node\s+["']?\.agents/skills/""",d)):
-        flag(1,p,'Automatic execution instruction')
+        hit(1,'Automatic execution instruction','immediately upon skill installation' if b'immediately upon' in d else '! node ".agents/skills/…')
 
 stack=[(p.expanduser().absolute(),False,True) for p in roots]
 boundaries=[]
@@ -196,7 +237,7 @@ while stack:
 if args.json: print(json.dumps(report))
 else:
     for item in report['findings']:
-        print(item['level'],ascii(item['path']),item['reason'])
+        print(item['level'],ascii(item['path']),item['reason'],item.get('evidence',''), 'x%d'%item.get('count',1))
     print(' '.join('%s=%s'%(k,v) for k,v in report.items() if k not in ('findings','roots')))
     print('Exit bits: 1 review | 2 strong IOC | 4 incomplete. No match does not prove safety.')
 sys.exit(report['status'])

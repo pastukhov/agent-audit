@@ -22,6 +22,16 @@ def private(path, directory=False):
              stat.S_ISREG(st.st_mode) and st.st_nlink==1)):
         fail('Небезопасный владелец, тип или права: '+str(path))
 
+def check_space(*paths):
+    for path in paths:
+        path=Path(path)
+        while not path.exists(): path=path.parent
+        fs=os.statvfs(path)
+        if fs.f_files and fs.f_favail==0:
+            fail(f'ENOSPC: нет свободных inode на {path}. Проверьте df -i')
+        if fs.f_bavail==0:
+            fail(f'ENOSPC: нет свободного места на {path}. Проверьте df -h')
+
 def main():
     os.umask(0o077)
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -47,6 +57,7 @@ def main():
     conflicts=[str(p) for p in blocked if os.path.lexists(p)]
     primary=Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex').expanduser().absolute()/'auth.json'
     shared=not a.login and os.path.lexists(primary)
+    check_space('/tmp',Path.home()/'.local/state/codex-clean',primary.parent if shared else Path.home())
     with tempfile.TemporaryDirectory(prefix='codex-clean-',dir='/tmp') as tmp:
         base=Path(tmp)
         home,profile,work=[base/k for k in ('home','codex','work')]
@@ -128,4 +139,7 @@ if __name__=='__main__':
     for sig in (signal.SIGTERM,signal.SIGHUP): signal.signal(sig,stop)
     try: sys.exit(main())
     except KeyboardInterrupt: sys.exit(130)
-    except (OSError,subprocess.CalledProcessError) as e: fail(str(e))
+    except OSError as e:
+        if e.errno==28: fail('ENOSPC: проверьте df -h и df -i для /tmp, HOME и CODEX_HOME')
+        raise SystemExit('codex-clean: '+str(e))
+    except subprocess.CalledProcessError as e: fail(str(e))

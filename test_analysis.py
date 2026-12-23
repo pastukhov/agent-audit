@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
         if '--no-ai' in flags:
             assert not (root/'prompt').exists()
         else:
-            assert 'RECOMMENDATION' in p.stderr
+            assert 'RECOMMENDATION' in p.stderr and 'rc=9' in p.stderr and '--login' not in p.stderr
             data = (root/'prompt').read_text()
             assert 'PRIVATE_PATH' not in data and str(root) not in data
             assert '"status": '+str(code) in data
