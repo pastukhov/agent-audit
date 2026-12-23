@@ -26,6 +26,6 @@ run_audit() {
     "$dir/install.sh" >&2
     cd "$start"
     trap - ERR
-    exec "$dir/skill-audit.py" "$@"
+    exec /usr/bin/python3 -IS "$dir/analyze.py" "$@"
 }
 run_audit "$@"
