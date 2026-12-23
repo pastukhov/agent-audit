@@ -56,7 +56,7 @@ try:
     result = subprocess.run([str(root/'codex-clean'), '-'], input=prompt.encode(),
                             stdout=sys.stderr if '--json' in args else sys.stdout)
     if result.returncode:
-        print('Анализ не завершён. Проверьте codex-clean --check и вход codex-clean --login '
+        print('Анализ не завершён. Проверьте codex-clean --check и файл авторизации Codex. При его отсутствии используйте codex-clean --login '
               '(для SSH добавьте --device-auth).', file=sys.stderr)
 except OSError as exc:
     print('Codex недоступен:', exc, file=sys.stderr)

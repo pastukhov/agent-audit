@@ -4,7 +4,7 @@
   codex-clean --login [--device-auth]
   codex-clean "question" [--path DIRECTORY]
   codex-clean - < report.json
-Only a dedicated login is retained in ~/.local/state/codex-clean/.
+Reuse file-based Codex login by default. --login creates a fallback.
 Use absolute paths to trusted executables via --codex if needed.
 Read-only sandbox allows reads, including secrets. Cloud inference sends
 context off-host. This is not a VM or a defense against a compromised OS.
@@ -45,6 +45,8 @@ def main():
              Path('/etc/agents/skills'),Path('/etc/codex/hooks.json'),Path('/etc/codex/requirements.toml')]
     blocked += [Path(root)/name for root in ('/','/tmp') for name in ('.agents','.codex','AGENTS.md','AGENTS.override.md')]
     conflicts=[str(p) for p in blocked if os.path.lexists(p)]
+    primary=Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex').expanduser().absolute()/'auth.json'
+    shared=not a.login and os.path.lexists(primary)
     with tempfile.TemporaryDirectory(prefix='codex-clean-',dir='/tmp') as tmp:
         base=Path(tmp)
         home,profile,work=[base/k for k in ('home','codex','work')]
@@ -61,7 +63,7 @@ def main():
         missing=[s for s in flags+['--sandbox'] if s not in helptext]
         if a.check:
             print(binary,version,flush=True)
-            print('Профиль входа:',Path.home()/'.local/state/codex-clean',flush=True)
+            print('Файл входа:',primary if shared else Path.home()/'.local/state/codex-clean/auth.json',flush=True)
         if missing: fail('Нет флагов: '+', '.join(missing))
         if conflicts: fail('Обнаружена внешняя конфигурация. Запуск остановлен: '+', '.join(conflicts))
         if a.check:
@@ -73,7 +75,7 @@ def main():
         lock=os.open(state,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError: fail('Другой запуск использует профиль')
-        saved=state/'auth.json'
+        saved=primary if shared else state/'auth.json'
         auth=profile/'auth.json'
         opts=['-c','cli_auth_credentials_store="file"']
         if a.login:
@@ -82,7 +84,8 @@ def main():
         else:
             if not saved.exists(): fail('Сначала выполни codex-clean --login')
             private(saved)
-            shutil.copyfile(saved,auth)
+            original=saved.read_bytes()
+            auth.write_bytes(original)
             settings=['skills.bundled.enabled=false','skills.include_instructions=false',
                       'features.apps=false','features.hooks=false','features.shell_snapshot=false',
                       'mcp_servers={}','plugins={}','project_doc_max_bytes=0',
@@ -101,9 +104,21 @@ def main():
         if not auth.exists(): fail('Нет файловой авторизации. Повтори --login')
         private(auth)
         # Keep refreshed credentials without persisting the temporary profile.
-        with tempfile.NamedTemporaryFile(dir=state,delete=False) as out:
-            out.write(auth.read_bytes())
-        os.replace(out.name,saved)
+        refreshed=auth.read_bytes()
+        if not a.login and refreshed==original:
+            return result.returncode
+        if not refreshed: fail('Пустой файл авторизации')
+        with tempfile.NamedTemporaryFile(dir=saved.parent,delete=False) as out:
+            tmpfile=Path(out.name)
+        try:
+            tmpfile.write_bytes(refreshed)
+            if not a.login:
+                private(saved)
+                if saved.read_bytes()!=original:
+                    fail('Сессия изменена параллельно. Запись пропущена.')
+            os.replace(tmpfile,saved)
+        finally:
+            tmpfile.unlink(missing_ok=True)
         return result.returncode
 
 def stop(sig,frame):
