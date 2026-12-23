@@ -1,2 +1,45 @@
 # agent-audit
-Offline skill audit and a temporary read-only Codex profile for Linux
+
+Две команды для Linux с /usr/bin/python3 версии 3.8 или новее. Для установки нужны Git, Bash и GNU coreutils. Внешних Python-зависимостей нет.
+
+## Установка по SSH
+
+Нужны доступ к приватному репозиторию и настроенный SSH для GitHub.
+
+```bash
+git clone git@github.com:pastukhov/agent-audit.git ~/.local/share/agent-audit &&
+  ~/.local/share/agent-audit/install.sh
+```
+
+Добавьте ~/.local/bin в PATH, если этого каталога там ещё нет. Установщик создаёт ссылки, поэтому оставьте клон на месте. При конфликте с существующим файлом установка остановится.
+
+## Обновление
+
+```bash
+git -C ~/.local/share/agent-audit pull --ff-only
+```
+
+Ссылки сразу используют файлы из текущей ветки. Для предварительного просмотра выполните в клоне `git fetch origin && git diff HEAD..origin/main`. Для удаления уберите обе ссылки из ~/.local/bin. Отдельная авторизация хранится в ~/.local/state/codex-clean/auth.json.
+
+## Проверка
+
+```bash
+skill-audit --json --list > ~/audit.json
+echo $?
+skill-audit --no-history ~/repos
+codex-clean --check
+codex-clean --login  # на сервере можно добавить --device-auth
+codex-clean --path "$HOME/repos" "Проверь происхождение установленных навыков"
+```
+
+Сканер работает локально. Без аргументов проверяет домашний каталог и доступные дополнительные корни, включая /mnt/c/Users. Явные пути заменяют этот список. Коды складываются по битам. 1 означает ручную проверку, 2 — сильный индикатор, 4 — неполный обход. Ноль не исключает компрометацию. Архивы и объекты Git не распаковываются. [Индикаторы JFrog](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/) зафиксированы на 22 декабря 2026 года. Совпадение имени файла не доказывает запуск.
+
+codex-clean запускает один codex exec с временным профилем. Нужен доверенный Codex CLI. При обнаружении системных конфигураций обёртка останавливается. Проверка --check сверяет флаги, но не гарантирует изоляцию. Read-only допускает чтение секретов, контекст может передаваться облачной модели. Не передавайте конфиденциальные отчёты без проверки.
+
+## Локальные тесты из корня репозитория
+
+```bash
+python3 -I -S test_scan.py && python3 -I -S test_clean.py
+```
+
+Тест обёртки использует имитацию Codex и временную авторизацию.
